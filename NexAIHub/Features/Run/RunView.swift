@@ -343,7 +343,7 @@ private struct CommandsPage: View {
     }
 }
 
-private struct ScheduleRow: View {
+struct ScheduleRow: View {
     let schedule: ScheduleInfo
     @EnvironmentObject private var commands: CommandStore
     @EnvironmentObject private var toaster: Toaster
@@ -480,7 +480,7 @@ struct CommandEditor: View {
     }
 }
 
-private struct ScheduleEditor: View {
+struct ScheduleEditor: View {
     @EnvironmentObject private var commands: CommandStore
     @Environment(\.dismiss) private var dismiss
     @State private var commandID = ""
@@ -566,11 +566,12 @@ enum CommandText {
 struct RoundIcon: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     let tint: Color
+    var ink = Theme.onAccent
 
     func body(content: Content) -> some View {
         content
             .font(.system(size: 15, weight: .bold))
-            .foregroundStyle(Theme.onAccent)
+            .foregroundStyle(ink)
             .frame(width: 40, height: 40)
             .background(isEnabled ? tint : Color.secondary.opacity(0.5), in: Circle())
     }

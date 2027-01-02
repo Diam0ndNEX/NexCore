@@ -120,14 +120,12 @@ struct FileCard: View {
             Button { onOpen(.look) } label: {
                 HStack(spacing: Spacing.sm) {
                     Image(systemName: FileLook.icon(for: path))
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 42, height: 42)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12,
-                                                                       style: .continuous))
+                        .font(.system(size: 17))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26)
                     VStack(alignment: .leading, spacing: 2) {
                         Text((path as NSString).lastPathComponent)
-                            .font(.body.weight(.medium))
+                            .font(.subheadline)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                         Text(busy ? "Loading" : FileLook.size(step.size))
@@ -143,16 +141,15 @@ struct FileCard: View {
             if busy {
                 ProgressView().frame(width: 44, height: 44)
             } else {
-                Button { onOpen(.save) } label: {
-                    Image(systemName: "square.and.arrow.down")
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .foregroundStyle(Theme.accent)
-                .accessibilityLabel("Save \(path) to Files")
+                Menu {
+                    Button("Save to Files", systemImage: "folder") { onOpen(.save) }
+                    Button("Share", systemImage: "square.and.arrow.up") { onOpen(.share) }
+                } label: { Image(systemName: "square.and.arrow.down").foregroundStyle(Color.primary).frame(width: 36, height: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel("Save or share \(path)")
+                Button("Open") { onOpen(.look) }.buttonStyle(.nexRow)
             }
         }
-        .nexCard(padding: 10)
+        .nexCard(padding: 12)
     }
 }
 
@@ -227,15 +224,15 @@ struct ApprovalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            Label("Run this on your laptop?", systemImage: "terminal")
-                .font(NexFont.heading)
-            Text(step.title)
-            Button(showCode ? "Hide the script" : "Show the script") {
-                withAnimation(Motion.snappy) { showCode.toggle() }
-            }
-            .font(.subheadline)
-            if showCode, let code = step.code {
-                CodeBlockView(language: "python", code: code, savable: false)
+            Text(step.title).font(NexFont.heading)
+            if let code = step.code {
+                // The beginning at once: nobody should allow what he has not seen.
+                let lines = code.split(separator: "\n", omittingEmptySubsequences: false)
+                CodeBlockView(language: "python", code: showCode ? code : lines.prefix(8).joined(separator: "\n"), savable: false)
+                if lines.count > 8 {
+                    Button(showCode ? "Show less" : "Show all \(lines.count) lines") { withAnimation(Motion.snappy) { showCode.toggle() } }
+                        .font(.footnote)
+                }
             }
             Text("A script can do everything you can do on the laptop, also change or delete files.")
                 .font(.footnote)
@@ -244,8 +241,8 @@ struct ApprovalCard: View {
                 Notice(level: "info", text: "The first time it also downloads the free Python packages for Word, Excel, PowerPoint, PDF and pictures into the bridge's own folder. That takes a few minutes. Nothing is installed system-wide.")
             }
             HStack(spacing: Spacing.xs) {
-                Button("Don't run") { answer("deny") }.buttonStyle(.nexSecondary)
-                Button("Run") { answer("allow") }.buttonStyle(.nexPrimary)
+                Button("Run it") { answer("allow") }.buttonStyle(.nexPrimary)
+                Button("No") { answer("deny") }.buttonStyle(.nexSecondary)
             }
             Button("Run, and don't ask again in this chat") { answer("always") }
                 .font(.footnote)

@@ -211,6 +211,18 @@ final class ChatStore: ObservableObject {
         return new
     }
 
+    /// A new chat with everything up to this message.
+    func branch(_ id: UUID, through message: UUID) -> UUID? {
+        guard let old = conversation(id), let end = old.messages.firstIndex(where: { $0.id == message }), let new = duplicate(id) else { return nil }
+        edit(new) {
+            $0.title = old.title
+            $0.messages.removeSubrange((end + 1)...)
+            $0.dropLostSummary()
+        }
+        save()
+        return new
+    }
+
     // MARK: Context
 
     func instructions(for id: UUID) -> String {

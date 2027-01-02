@@ -54,12 +54,12 @@ struct FilesView: View {
                     }
                     Section("Folders") {
                         ForEach(places.places) { link($0.name, $0.path, icon: icon($0.name)) }
-                        Button { typing = true } label: { Label("Type a path", systemImage: "keyboard") }
+                        Button { typing = true } label: { Label("Type a path", systemImage: "keyboard").labelStyle(QuietLabel()) }.foregroundStyle(Color.primary)
                     }
                     .listRowBackground(Theme.surface)
                     Section("Safety") {
-                        NavigationLink(value: FilePlace.keeps) { Label("Folder backups", systemImage: "archivebox") }
-                        NavigationLink(value: FilePlace.undo) { Label("Take back", systemImage: "arrow.uturn.backward") }
+                        NavigationLink(value: FilePlace.keeps) { Label("Folder backups", systemImage: "archivebox").labelStyle(QuietLabel()) }
+                        NavigationLink(value: FilePlace.undo) { Label("Take back", systemImage: "arrow.uturn.backward").labelStyle(QuietLabel()) }
                     }
                     .listRowBackground(Theme.surface)
                     if !disk.recent.isEmpty {
@@ -113,7 +113,7 @@ struct FilesView: View {
         NavigationLink(value: FilePlace.folder(folder)) {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
+                    Text(name).font(.subheadline)
                     Text(folder)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -121,7 +121,7 @@ struct FilesView: View {
                         .truncationMode(.head)
                 }
             } icon: {
-                Image(systemName: icon).foregroundStyle(Theme.accent)
+                Image(systemName: icon).foregroundStyle(.secondary)
             }
         }
     }
@@ -147,7 +147,7 @@ private struct DriveRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Label(drive.label, systemImage: drive.kind == "removable" ? "externaldrive" : drive.kind == "network" ? "network" : "internaldrive")
+                Label(drive.label, systemImage: drive.kind == "removable" ? "externaldrive" : drive.kind == "network" ? "network" : "internaldrive").labelStyle(QuietLabel())
                 Spacer()
                 Text("\(FileLook.size(drive.free)) free").font(.caption).foregroundStyle(.secondary)
             }
@@ -400,6 +400,7 @@ struct FolderScreen: View {
                     Button("Send photos here", systemImage: "photo.badge.plus") { pickPhotos = true }
                 } label: { Label("Add", systemImage: "plus") }
                 Menu {
+                    Button("Ask the model about this folder", systemImage: "bubble.left.and.text.bubble.right", action: askAboutFolder).disabled(listing == nil)
                     Button("Select", systemImage: "checkmark.circle") { choosing = true }
                     Button("Search below too", systemImage: "magnifyingglass") { path.append(.search(folder, text: filter)) }
                     Button("What takes up the space", systemImage: "chart.bar") { path.append(.sizes(folder)) }
@@ -505,6 +506,15 @@ struct FolderScreen: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    /// Names, sizes and ages as a question; what is inside stays there.
+    private func askAboutFolder() {
+        let all = listing?.entries ?? []
+        let lines = all.prefix(300).map { "\($0.isFolder ? "[folder] " : "")\($0.name)\($0.isFolder ? "" : ", " + FileLook.size($0.size))\($0.modified.map { ", " + Format.ago($0) } ?? "")" }
+        AskNexRequestStore.shared.submit(prompt: "This is in the folder \(folder) on my laptop\(all.count > 300 ? " (the first 300 of \(all.count))" : ""):\n\n```\n\(lines.joined(separator: "\n"))\n```\n\nWhat is this folder for, and is there anything I could clean up?", sendNow: false)
+        close()
+        router.tab = .chat
     }
 
     private func look(_ item: DiskItem, for purpose: FileOpener.Purpose = .look) {
@@ -640,10 +650,11 @@ struct DiskRow: View {
     var body: some View {
         HStack(spacing: Spacing.sm) {
             Image(systemName: item.isFolder ? "folder" : FileLook.icon(for: item.name))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 28)
+                .font(.system(size: 16))
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.name).lineLimit(2)
+                Text(item.name).font(.subheadline).lineLimit(2)
                 if let place { Text(place).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head) }
                 if let hit = item.hit {
                     Text("Line \(hit.line): \(hit.text)").font(NexFont.mono).foregroundStyle(.secondary).lineLimit(2)
@@ -913,5 +924,15 @@ struct FileDetails: View {
     @ViewBuilder
     private func date(_ title: String, _ time: Double?) -> some View {
         if let time { LabeledContent(title, value: Date(timeIntervalSince1970: time).formatted(date: .abbreviated, time: .shortened)) }
+    }
+}
+
+/// Grey icon, normal text, as in the other rows.
+struct QuietLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: Spacing.sm) {
+            configuration.icon.font(.system(size: 16)).foregroundStyle(.secondary).frame(width: 24)
+            configuration.title.font(.subheadline)
+        }
     }
 }

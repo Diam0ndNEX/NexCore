@@ -9,6 +9,8 @@ struct ChatListView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var toaster: Toaster
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var services: ServiceStore
+    @EnvironmentObject private var model: ModelStore
     @ObservedObject private var askNex = AskNexRequestStore.shared
     @State private var selected: UUID?
     @State private var search = ""
@@ -27,14 +29,50 @@ struct ChatListView: View {
         }
     }
 
+    private var needle: String { search.trimmingCharacters(in: .whitespaces) }
+    /// Pinned ones first, then by day; a search has one group.
+    private var groups: [(name: String, chats: [Conversation])] {
+        let all = shown
+        guard needle.isEmpty else { return all.isEmpty ? [] : [(all.count == 1 ? "1 chat" : "\(all.count) chats", all)] }
+        let pinned = all.filter(\.pinned)
+        var out = pinned.isEmpty ? [] : [(name: "Pinned", chats: pinned)]
+        for item in all where !item.pinned {
+            let name = ChatText.group(item.updatedAt)
+            if out.last?.name == name { out[out.count - 1].chats.append(item) } else { out.append((name, [item])) }
+        }
+        return out
+    }
+    private var modelLine: String {
+        guard connection.linkState.isConnected else { return "Not connected. You can read everything." }
+        guard let service = services.services.first(where: { ($0.id == "basalt" || $0.id == "llamaserver") && $0.running }) else {
+            return services.services.isEmpty ? " " : "The model is off"
+        }
+        let name = model.active?.model?.name ?? Format.shortName(service.name)
+        return service.state == "ready" || service.state == nil ? "\(name) is ready" : "\(name) is starting"
+    }
+
     var body: some View {
         NavigationSplitView {
             List(selection: $selected) {
-                ForEach(shown) { item in
-                    row(item).tag(item.id)
+                if needle.isEmpty {
+                    Text(modelLine).font(.subheadline).foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 4, trailing: 20))
                 }
-                .listRowBackground(Theme.surface)
+                ForEach(groups, id: \.name) { group in
+                    Section {
+                        ForEach(group.chats) { item in
+                            row(item).tag(item.id)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                                .listRowSeparatorTint(Theme.cardStroke)
+                                .listRowBackground(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(selected == item.id ? Theme.raised : Color.clear).padding(.horizontal, 8))
+                        }
+                    } header: { Text(group.name).font(NexFont.heading).foregroundStyle(Color.primary).textCase(nil) }
+                }
             }
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 30)
             .scrollContentBackground(.hidden)
             .nexCanvas()
             .overlay {
@@ -53,7 +91,7 @@ struct ChatListView: View {
             .navigationTitle("Chat")
             .modifier(RootToolbar())
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { selected = chat.newChat() } label: {
                         Label("New chat", systemImage: "square.and.pencil")
                     }
@@ -81,7 +119,10 @@ struct ChatListView: View {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
             }
         }
+        .loads { if model.info == nil { await model.refresh() } }
+        .onDisappear { services.removeConsumer() }
         .onAppear {
+            services.addConsumer()
             if selected == nil, let id = UUID(uuidString: savedChat), chat.conversation(id) != nil {
                 selected = id
             }
@@ -113,10 +154,11 @@ struct ChatListView: View {
                             .foregroundStyle(Theme.accent)
                             .accessibilityLabel("Pinned")
                     }
-                    Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+                    Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
                 }
-                Text((item.lastMessage?.content.prefix(200) ?? "").replacingOccurrences(of: "\n", with: " "))
-                    .font(.subheadline)
+                Text(needle.isEmpty ? AttributedString(ChatText.excerpt(item.lastMessage?.content ?? ""))
+                     : ChatText.marked(ChatText.excerpt((item.messages.last { $0.content.localizedCaseInsensitiveContains(needle) } ?? item.lastMessage)?.content ?? "", around: needle), needle))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -124,12 +166,13 @@ struct ChatListView: View {
             if chat.activeID == item.id {
                 StateDot(state: "working")
             } else {
-                Text(Format.ago(item.updatedAt.timeIntervalSince1970))
+                Text(ChatText.time(item.updatedAt))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
         .swipeActions(edge: .trailing) {
             Button("Delete", role: .destructive) { remove(item) }
         }
@@ -186,6 +229,9 @@ struct ChatScreen: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var toaster: Toaster
     @EnvironmentObject private var services: ServiceStore
+    @EnvironmentObject private var model: ModelStore
+    @EnvironmentObject private var router: AppRouter
+    @StateObject private var dictation = Dictation()
     @StateObject private var opener = FileOpener()
     @StateObject private var speaker = ReadAloud()
     @State private var draft = ""
@@ -199,6 +245,8 @@ struct ChatScreen: View {
     @State private var editing: UUID?
     @State private var selecting: SelectedText?
     @State private var sheet: ChatSheet?
+    /// Chosen in a sheet, done once that one is closed.
+    @State private var next: (() -> Void)?
     /// Nil: "Find" is closed.
     @State private var query: String?
     @State private var match = 0
@@ -326,25 +374,15 @@ struct ChatScreen: View {
         .navigationTitle(conversation?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Menu {
-                Picker("Thinking: \(chat.thinking.label)", systemImage: "brain",
-                       selection: $chat.thinking) {
-                    ForEach(ThinkingLevel.allCases) { Text($0.label).tag($0) }
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(conversation?.title ?? "Chat").font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .pickerStyle(.menu)
-                Toggle("Make files", systemImage: "doc.badge.plus", isOn: $chat.makesFiles)
-                Button("Files in this chat", systemImage: "folder") { sheet = .files }
-                Button("Instructions for this chat", systemImage: "text.quote") { sheet = .instructions }
-                if let conversation, !conversation.messages.isEmpty {
-                    Button("Context", systemImage: "chart.pie") { sheet = .context }
-                    Button("Find in this chat", systemImage: "magnifyingglass") {
-                        match = 0
-                        query = ""
-                    }
-                    HandOverItems(name: "\(conversation.title.prefix(60)).md") { ChatStore.markdown(conversation) }
-                }
-            } label: {
-                Label("Chat options", systemImage: "ellipsis")
+                .accessibilityElement(children: .combine)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { sheet = .options } label: { Label("How it answers", systemImage: "slider.horizontal.3") }
             }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item],
@@ -362,8 +400,44 @@ struct ChatScreen: View {
         }
         .files(opener)
         .sheet(item: $selecting) { SelectTextView(text: $0.text).modifier(SheetLook()) }
-        .sheet(item: $sheet) { which in
+        .sheet(item: $sheet, onDismiss: {
+            // One sheet can't open while the other still closes.
+            next?()
+            next = nil
+        }) { which in
             switch which {
+            case .options:
+                ChatOptionsView(conversation: conversation) { wish in
+                    next = {
+                        switch wish {
+                        case .files: sheet = .files
+                        case .instructions: sheet = .instructions
+                        case .context: sheet = .context
+                        case .find:
+                            match = 0
+                            query = ""
+                        case .model: router.tab = .model
+                        }
+                    }
+                }
+                .modifier(SheetLook())
+            case .add:
+                ChatAddView(prompts: chat.prompts.count) { wish in
+                    next = {
+                        switch wish {
+                        case .camera: takingPhoto = true
+                        case .photos: pickingPhotos = true
+                        case .files: picking = true
+                        case .laptop: sheet = .laptop
+                        case .prompts: sheet = .prompts
+                        case .clipboard: if let image = UIPasteboard.general.image { attach(image) }
+                        case .screen: attachScreen()
+                        }
+                    }
+                }
+                .modifier(SheetLook())
+            case .laptop:
+                LaptopFilePicker { attach($0) }.modifier(SheetLook())
             case .files:
                 ChatFilesView(chatID: id, title: conversation?.title ?? "Chat").modifier(SheetLook())
             case .instructions:
@@ -380,6 +454,7 @@ struct ChatScreen: View {
         .onAppear { if draft.isEmpty { draft = chat.drafts[id] ?? "" } }
         .onDisappear {
             speaker.stop()
+            dictation.stop()
         }
         .onChange(of: draft) { _, text in
             if editing == nil { chat.drafts[id] = text.isEmpty ? nil : text }
@@ -412,6 +487,13 @@ struct ChatScreen: View {
             focused = true
         case .delete:
             chat.deleteMessage(message.id, in: id)
+        case .branch:
+            if let new = chat.branch(id, through: message.id) {
+                router.openChat = new
+                toaster.show("A new chat goes on from here")
+            }
+        case .log:
+            router.openService(services.services.first { ($0.id == "basalt" || $0.id == "llamaserver") && $0.running }?.id ?? "basalt")
         case .open(let path, let purpose):
             opener.open(path, for: purpose, toaster: toaster) {
                 try await connection.call { try await $0.downloadChatFile(chat: id, path: path) }
@@ -445,25 +527,38 @@ struct ChatScreen: View {
         }
     }
 
+    private var subtitle: String {
+        let name = model.active?.model?.name ?? "The laptop's model"
+        return chat.thinking == .off ? name : "\(name), thinks \(chat.thinking.label.lowercased())"
+    }
+
     private var starters: some View {
-        let ideas = ["Make me an Excel sheet for ", "Build a small web page that ",
-                     "Write a PowerShell script that ", "Explain this error: "]
-        return VStack(alignment: .leading, spacing: Spacing.sm) {
-            Text("Ask your laptop").font(NexFont.hero)
-                .padding(.bottom, Spacing.xs)
-            ForEach(ideas, id: \.self) { idea in
-                Button {
-                    draft = idea
-                    focused = true
-                } label: {
-                    Text(idea.trimmingCharacters(in: .whitespaces) + (idea.hasSuffix(" ") ? "…" : ""))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .nexCard(padding: 14)
-                }
-                .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("What is it about?").font(NexFont.hero).padding(.bottom, Spacing.md)
+            if let last = chat.conversations.first(where: { $0.id != id && !$0.messages.isEmpty }) {
+                starter("arrow.uturn.forward", "Go on with the last one", last.title) { router.openChat = last.id }
             }
+            starter("laptopcomputer", "Ask about a file", "From the laptop, any folder") { sheet = .laptop }
+            starter("display", "What is on the laptop's screen?", "Sends a picture of how it is now") {
+                draft = draft.isEmpty ? "What is this, and what should I do?" : draft
+                attachScreen()
+            }
+            starter("photo", "Look at a photo", "From this device") { pickingPhotos = true }
+            starter("tablecells", "Make a table or a document", "Excel, Word, PDF and more") { begin("Make me an Excel sheet for ") }
+            starter("terminal", "Write a script", "PowerShell or Python") { begin("Write a PowerShell script that ") }
+            if !chat.prompts.isEmpty { starter("text.book.closed", "Use a saved prompt", chat.prompts.count == 1 ? "1 of them" : "\(chat.prompts.count) of them") { sheet = .prompts } }
         }
-        .padding(.top, Spacing.xl)
+        .padding(.top, Spacing.lg)
+    }
+    private func starter(_ icon: String, _ title: String, _ detail: String, _ action: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            Button(action: action) { RowLabel(icon: icon, title: title, detail: detail) }.buttonStyle(.plain)
+            Divider().overlay(Theme.cardStroke).padding(.leading, 34)
+        }
+    }
+    private func begin(_ text: String) {
+        draft = text
+        focused = true
     }
 
     private var composer: some View {
@@ -541,25 +636,17 @@ struct ChatScreen: View {
                 }
             }
             HStack(alignment: .bottom, spacing: Spacing.xs) {
-                Menu {
-                    Button("Files", systemImage: "folder") { picking = true }
-                    Button("Photos", systemImage: "photo") { pickingPhotos = true }
-                    if CameraView.isAvailable {
-                        Button("Take a photo", systemImage: "camera") { takingPhoto = true }
-                    }
-                    if UIPasteboard.general.hasImages {
-                        Button("Paste picture", systemImage: "doc.on.clipboard") {
-                            if let image = UIPasteboard.general.image { attach(image) }
-                        }
-                    }
-                    Button("Saved prompts", systemImage: "text.book.closed") { sheet = .prompts }
+                Button {
+                    focused = false
+                    sheet = .add
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(Color.primary)
                         .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Add files or a saved prompt")
+                .accessibilityLabel("Add a file, a photo or a saved prompt")
                 TextField("Message", text: $draft, axis: .vertical)
                     .font(.system(size: settings.chatTextSize.bodyFontSize))
                     .lineLimit(1...8)
@@ -579,12 +666,19 @@ struct ChatScreen: View {
                 }
                 if writing {
                     Button { chat.stop() } label: {
-                        Image(systemName: "stop.fill").modifier(RoundIcon(tint: Theme.danger))
+                        Image(systemName: "stop.fill").modifier(RoundIcon(tint: Theme.button, ink: Theme.onButton))
                     }
                     .accessibilityLabel("Stop")
+                } else if dictation.listening || (draft.isEmpty && files.isEmpty && uploading.isEmpty) {
+                    Button(action: dictate) {
+                        Image(systemName: dictation.listening ? "waveform" : "mic.fill")
+                            .symbolEffect(.variableColor.iterative, isActive: dictation.listening)
+                            .modifier(RoundIcon(tint: dictation.listening ? Theme.accent : Theme.button, ink: dictation.listening ? Theme.onAccent : Theme.onButton))
+                    }
+                    .accessibilityLabel(dictation.listening ? "Stop listening" : "Speak")
                 } else {
                     Button(action: send) {
-                        Image(systemName: "arrow.up").modifier(RoundIcon(tint: Theme.accent))
+                        Image(systemName: "arrow.up").modifier(RoundIcon(tint: Theme.button, ink: Theme.onButton))
                     }
                     .disabled(!canSend)
                     .keyboardShortcut(.return, modifiers: .command)
@@ -606,6 +700,37 @@ struct ChatScreen: View {
         files = []
         editing = nil
         chat.drafts[id] = nil
+    }
+
+    /// What is said goes behind what is already there.
+    private func dictate() {
+        let before = draft.isEmpty || draft.hasSuffix(" ") ? draft : draft + " "
+        focused = false
+        dictation.toggle({ draft = before + $0 }, failed: { toaster.show($0, failed: true) })
+    }
+
+    /// A file of the laptop: it goes through this device into the chat.
+    private func attach(_ item: DiskItem) {
+        Task {
+            await upload(item.name) {
+                let local = try await connection.call(live: true) { try await $0.diskDownload(item.path) }
+                defer { try? FileManager.default.removeItem(at: local) }
+                if AskFileView.pictures.contains(item.ending) { return try await chat.uploadPicture(Data(contentsOf: local), named: item.name, to: id) }
+                return try await chat.upload(local, named: item.name, to: id)
+            }
+        }
+    }
+    private func attachScreen() {
+        Task {
+            guard await BiometricGate.allow("Take a picture of the laptop's screen") else { return }
+            await upload("screen.jpg") {
+                let (info, data) = try await connection.call(live: true) {
+                    try await $0.screenFrame(screen: 0, width: 1920, quality: 80, part: CGRect(x: 0, y: 0, width: 1, height: 1), seen: "", who: UUID().uuidString)
+                }
+                guard !data.isEmpty else { throw BridgeError.server(code: "screen", message: info.message ?? "The screen can't be seen right now.") }
+                return try await chat.uploadPicture(data, named: "screen.jpg", to: id)
+            }
+        }
     }
 
     private func attach(_ urls: [URL]) {
@@ -683,7 +808,7 @@ private struct SelectedText: Identifiable {
 }
 
 private enum ChatSheet: String, Identifiable {
-    case files, instructions, prompts, context
+    case files, instructions, prompts, context, options, add, laptop
     var id: String { rawValue }
 }
 
@@ -853,7 +978,7 @@ private struct ChatRowView: View {
     let act: (Action) -> Void
 
     enum Action {
-        case thoughts, goOn, edit, delete, summary
+        case thoughts, goOn, edit, delete, summary, branch, log
         case regenerate(ThinkingLevel?)
         case select(String), speak(String)
         case open(String, FileOpener.Purpose)
@@ -987,7 +1112,16 @@ private struct ChatRowView: View {
                     }
                 }
             }
-            if let error = message.state.errorMessage { Notice(level: "bad", text: error) }
+            if let error = message.state.errorMessage {
+                VStack(alignment: .leading, spacing: Spacing.sm) {
+                    Label(error, systemImage: "exclamationmark.triangle").font(.subheadline).symbolRenderingMode(.multicolor)
+                    HStack(spacing: Spacing.xs) {
+                        if last && idle { Button("Try again") { act(.regenerate(nil)) }.buttonStyle(.nexPrimary) }
+                        Button("The model's log") { act(.log) }.buttonStyle(.nexSecondary)
+                    }
+                }
+                .nexCard(padding: 14)
+            }
             if message.state == .done && content.isEmpty && (message.steps ?? []).isEmpty {
                 Notice(text: "The reply is empty. With thinking on, a low length limit can be used up before the answer starts.")
             }
@@ -1007,10 +1141,6 @@ private struct ChatRowView: View {
                             Haptics.success()
                         } label: { Image(systemName: "doc.on.doc").frame(width: 32, height: 44) }
                             .accessibilityLabel("Copy the whole reply")
-                        Button { act(.select(content)) } label: {
-                            Image(systemName: "selection.pin.in.out").frame(width: 32, height: 44)
-                        }
-                        .accessibilityLabel("Select text")
                         Button { act(.speak(content)) } label: {
                             Image(systemName: speaking ? "stop.circle" : "speaker.wave.2")
                                 .frame(width: 32, height: 44)
@@ -1031,19 +1161,17 @@ private struct ChatRowView: View {
                         }
                         .accessibilityLabel("Ask again. Hold to choose how much it thinks.")
                     }
-                    if let stats = message.stats {
-                        Menu {
-                            Section("About this reply") {
-                                ForEach(details(stats), id: \.self) { Text($0) }
-                            }
-                        } label: {
-                            Text([stats.tokensPerS.map { String(format: "%.0f tok/s", $0) },
-                                  stats.completionTokens.map { "\($0) tokens" }]
-                                .compactMap { $0 }.joined(separator: ", "))
-                                .font(.caption)
-                                .frame(minHeight: 44)
+                    Menu {
+                        if !content.isEmpty {
+                            Button("Select a part", systemImage: "selection.pin.in.out") { act(.select(content)) }
+                            HandOverItems(name: "Answer.md") { content }
                         }
-                    }
+                        if idle { Button("Go on from here in a new chat", systemImage: "arrow.triangle.branch") { act(.branch) } }
+                        if let stats = message.stats {
+                            Section("How it was made") { ForEach(details(stats), id: \.self) { Text($0) } }
+                        }
+                    } label: { Image(systemName: "ellipsis").frame(width: 32, height: 44) }
+                        .accessibilityLabel("More")
                 }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
