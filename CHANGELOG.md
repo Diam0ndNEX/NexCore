@@ -4,6 +4,22 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 6.2.0 - 2027-01-02
+
+- The chats in the new look: sorted by day, with what the search found in bold, and the
+  model and how much it thinks under the title. One page holds how it answers.
+- The plus now also takes a file straight from the laptop, and a picture of the laptop's
+  screen: "What is this, and what should I do?"
+- New: speak instead of typing, with the microphone at the message field.
+- New: go on from any answer in a new chat, and "Try again" with the model's log when an
+  answer went wrong.
+- When the model wants to run a script, you see it at once, before you allow it.
+- "By itself" shows in one place what runs by the clock, what happens when something
+  happens, and your commands for one tap.
+- Files: ask the model about a whole folder.
+- The screen viewer also ends the laptop's screen saver, and keeps it from coming while
+  you watch. Before, "Wake the screen" did nothing there.
+
 ## 6.1.0 - 2027-01-02
 
 - Without a connection everything stays readable: each page shows what the laptop told

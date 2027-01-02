@@ -24,7 +24,7 @@ enum ChatText {
         if !needle.isEmpty, let hit = plain.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) {
             let from = plain.index(hit.lowerBound, offsetBy: -40, limitedBy: plain.startIndex) ?? plain.startIndex
             let to = plain.index(hit.upperBound, offsetBy: 120, limitedBy: plain.endIndex) ?? plain.endIndex
-            plain = (from > plain.startIndex ? "…" : "") + plain[from..<to]
+            plain = (from > plain.startIndex ? "…" : "") + String(plain[from..<to])
         }
         for mark in ["```", "**", "__", "`", "#", "> ", "| "] { plain = plain.replacingOccurrences(of: mark, with: " ") }
         return plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -274,7 +274,10 @@ final class Dictation: ObservableObject {
         request?.endAudio()
         task?.finish()
         (request, task) = (nil, nil)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        // Otherwise "Read aloud" would be silent afterwards.
+        try? session.setCategory(.soloAmbient)
     }
 
     private nonisolated static func allowed() async -> Bool {

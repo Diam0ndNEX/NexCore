@@ -72,65 +72,109 @@ struct AutomationsView: View {
     @State private var list: AutomationList?
     @State private var error: String?
     @State private var adding = false
+    @State private var planning = false
+    @State private var keeps: [FolderKeep] = []
     @State private var running: String?
+
+    /// What comes next by the clock.
+    private var next: String {
+        let plans = commands.schedules.filter(\.enabled).compactMap { s in s.nextRun.map { ($0, s.commandName ?? s.commandId) } }
+            + keeps.filter { $0.enabled && $0.mode != "manual" }.compactMap { k in k.nextRun.map { ($0, k.name) } }
+        guard let first = plans.min(by: { $0.0 < $1.0 }) else { return "On the laptop, also while the app is closed" }
+        return "Next: \(first.1), \(ChatText.time(Date(timeIntervalSince1970: first.0)))"
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                if let error { Notice(level: "bad", text: error).listRowBackground(Theme.surface) }
-                ForEach(list?.automations ?? []) { rule in
-                    row(rule).listRowBackground(Theme.surface)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Spacing.md) {
+                    Text(next).font(.subheadline).foregroundStyle(.secondary)
+                    if let error { Notice(level: "bad", text: error).nexCard() }
+                    byTheClock
+                    ifSomethingHappens
+                    oneTap
                 }
+                .padding(.horizontal, Spacing.md)
+                .padding(.bottom, Spacing.xl)
+                .frame(maxWidth: 780)
+                .frame(maxWidth: .infinity)
             }
-            .scrollContentBackground(.hidden)
             .nexCanvas()
-            .overlay {
-                if let list, list.automations.isEmpty {
-                    EmptyStateView(systemImage: "bolt.badge.clock", title: "No automations yet",
-                                   message: "For example: when Basalt crashes, send a push. Or when a long command in a terminal is done, shut the laptop down.",
-                                   actionTitle: "New automation") { adding = true }
-                } else if list == nil && error == nil { ProgressView() }
-            }
-            .navigationTitle("Automations")
-            .navigationBarTitleDisplayMode(.inline)
-            .refreshable { await load() }
-            .loads {
-                await load()
-                if commands.commands.isEmpty { await commands.refresh() }
-                if services.services.isEmpty { await services.refresh() }
-            }
+            .navigationTitle("By itself")
+            .refreshable { await loadAll() }
+            .loads { await loadAll() }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { adding = true } label: { Label("New automation", systemImage: "plus") }.disabled(list == nil)
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("If something happens", systemImage: "bolt") { adding = true }.disabled(list == nil)
+                        Button("A command by the clock", systemImage: "clock") { planning = true }.disabled(commands.commands.isEmpty)
+                    } label: { Label("New", systemImage: "plus") }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .sheet(isPresented: $adding) {
                 if let list {
                     AutomationEditor(list: list) { await load() }.modifier(SheetLook())
                 }
             }
+            .sheet(isPresented: $planning, onDismiss: { Task { await commands.refreshSchedules() } }) { ScheduleEditor().modifier(SheetLook()) }
         }
+    }
+
+    private var byTheClock: some View {
+        RowGroup(title: "By the clock", note: commands.schedules.isEmpty ? "For example a saved command every night at 3." : "") {
+            ForEach(commands.schedules) { ScheduleRow(schedule: $0) }
+            ForEach(keeps) { keep in
+                NavigationLink { KeepsView() } label: {
+                    RowLabel(icon: "archivebox", title: keep.name, detail: keep.lastOk == false ? "The last backup failed" : "Folder backup, keeps \(keep.copies)",
+                             value: keep.enabled ? keep.nextRun.map { ChatText.time(Date(timeIntervalSince1970: $0)) } ?? "By hand" : "Off", chevron: true)
+                }
+            }
+            NavigationLink { KeepsView() } label: { RowLabel(icon: "plus", title: "Back up folders", chevron: true) }
+        }
+    }
+    private var ifSomethingHappens: some View {
+        RowGroup(title: "If something happens", note: list?.automations.isEmpty == true ? "For example: when Basalt crashes, tell me. Or when a long command is done, shut the laptop down." : "") {
+            ForEach(list?.automations ?? []) { row($0) }
+            if let list {
+                Button { adding = true } label: { RowLabel(icon: "plus", title: list.automations.isEmpty ? "Make the first one" : "Another one", chevron: true) }
+            } else if error == nil {
+                HStack { ProgressView() }.frame(maxWidth: .infinity, minHeight: 44)
+            }
+        }
+    }
+    @ViewBuilder
+    private var oneTap: some View {
+        if !commands.commands.isEmpty {
+            RowGroup(title: "One tap") {
+                ForEach(commands.commands) { command in
+                    HStack {
+                        RowLabel(icon: "terminal", title: command.name, detail: String((command.command ?? "").prefix(80)))
+                        RunCommandButton(command: command) { running in if running { ProgressView() } else { Text("Run") } }.buttonStyle(.nexRow)
+                    }
+                }
+            }
+        }
+    }
+    private func loadAll() async {
+        await load()
+        if commands.commands.isEmpty { await commands.refresh() }
+        await commands.refreshSchedules()
+        if services.services.isEmpty { await services.refresh() }
+        if let fresh = try? await connection.call({ try await $0.keeps() }) { keeps = fresh }
     }
 
     private func row(_ rule: Automation) -> some View {
         HStack {
             Toggle(isOn: Binding(get: { rule.enabled }, set: { on in work { try await $0.setAutomation(rule.id, enabled: on) } })) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(rule.name.isEmpty ? "When \(name(when: rule))" : rule.name).font(.body.weight(.medium))
-                    Text(sentence(rule)).font(.caption).foregroundStyle(.secondary)
-                    if let last = rule.lastRun {
-                        Text("\(rule.lastOk == false ? "Failed" : "Ran") \(Format.ago(last))")
-                            .font(.caption)
-                            .foregroundStyle(rule.lastOk == false ? Theme.danger : Color.secondary)
-                    }
-                }
+                RowLabel(icon: "bolt", title: rule.name.isEmpty ? "When \(name(when: rule))" : rule.name,
+                         detail: sentence(rule) + (rule.lastRun.map { "\n\(rule.lastOk == false ? "Failed" : "Ran") \(Format.ago($0))" } ?? ""))
             }
             Menu {
                 Button("Try it now", systemImage: "play") { tryOut(rule) }
                 Button("Delete", systemImage: "trash", role: .destructive) { work { try await $0.deleteAutomation(rule.id) } }
             } label: {
-                if running == rule.id { ProgressView().frame(width: 44, height: 44) } else { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                if running == rule.id { ProgressView().frame(width: 32, height: 44) } else { Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 32, height: 44) }
             }
             .accessibilityLabel("Options")
         }

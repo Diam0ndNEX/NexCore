@@ -66,11 +66,10 @@ impl Screen {
             return true;
         }
         let on = crate::laptop::wake_screen();
-        if imp::other_desktop().is_some() {
-            // On, but something else is shown: somebody at the mouse ends a
-            // screen saver.
-            crate::os::screen_on(true);
-            sleep(0.6);
+        if imp::other_desktop().is_some_and(|d| d.eq_ignore_ascii_case("screen-saver")) {
+            let ended = crate::os::end_screen_saver();
+            say(&format!("[screen] the screen saver {}", if ended { "was ended" } else { "did not end" }));
+            sleep(0.4); // until the real desktop is drawn
         }
         on
     }
@@ -86,7 +85,7 @@ impl Screen {
             Some(("dark", "The laptop's screen is off."))
         } else {
             match imp::other_desktop()?.to_lowercase().as_str() {
-                "screen-saver" => Some(("saver", "The screen saver is on.")),
+                "screen-saver" => Some(("saver", "The screen saver is on and could not be ended. To switch it off for good: on the laptop, search for \"Change screen saver\" and choose None.")),
                 _ if crate::os::session_locked() == Some(false) => Some(("asking", "Windows is asking for permission on the laptop's screen. Only somebody at the laptop can see and answer that; after two minutes it goes away by itself.")),
                 _ => Some(("locked", "Windows locked itself, and nobody can see or unlock that from outside. To stop it from locking when the screen goes off: on the laptop, Settings > Accounts > Sign-in options, and choose Never where it asks when to sign in again.")),
             }
@@ -547,6 +546,28 @@ mod tests {
             let p = s.next(&wish("")).unwrap();
             println!("{} {}", p.about, p.jpeg.len());
             assert!(p.jpeg.starts_with(b"\xff\xd8"));
+        }
+    }
+    /// Starts Windows' own empty screen saver and ends it the way the phone does.
+    #[cfg(windows)]
+    #[test]
+    fn the_real_screen_saver() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        if std::env::var_os("CI").is_none() {
+            return;
+        }
+        let _ = std::process::Command::new("reg").args(["add", r"HKCU\Control Panel\Desktop", "/v", "SCRNSAVE.EXE", "/t", "REG_SZ", "/d", r"C:\Windows\System32\scrnsave.scr", "/f"]).output();
+        unsafe {
+            SystemParametersInfoW(SPI_SETSCREENSAVEACTIVE, 1, std::ptr::null_mut(), 3);
+            DefWindowProcW(GetDesktopWindow(), 0x0112, 0xF140, 0); // SC_SCREENSAVE
+        }
+        sleep(3.0);
+        let s = Screen::new(false);
+        let before = (imp::other_desktop(), s.public()["state"].clone());
+        let p = s.next(&wish("")).map(|p| p.about["state"].clone());
+        println!("screen saver: {before:?}, after opening the viewer: {p:?}, desktop now {:?}", imp::other_desktop());
+        if before.1 == "saver" {
+            assert!(imp::other_desktop().is_none() && p.is_ok_and(|p| p == "ok"));
         }
     }
 }

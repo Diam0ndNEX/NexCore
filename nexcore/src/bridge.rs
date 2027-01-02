@@ -1306,7 +1306,11 @@ impl Bridge {
                 if !self.screen.wake() {
                     return Err(err(409, "screen", "Windows did not turn the screen on. If the lid is closed, open it."));
                 }
-                ok(self.screen.public())
+                let now = self.screen.public();
+                if now["state"] != "ok" {
+                    return Err(err(409, "screen", txt(&now, "message")));
+                }
+                ok(now)
             }
             ("POST", ["screen", "input"]) => {
                 self.need_terminal()?;

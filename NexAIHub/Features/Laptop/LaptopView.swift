@@ -101,10 +101,7 @@ struct LaptopView: View {
             }
             NavigationLink(value: LaptopPage.inside(.apps)) { RowLabel(icon: "macwindow.on.rectangle", title: "Apps and windows", chevron: true) }
             Button { router.showProjects = true } label: { RowLabel(icon: "arrow.triangle.branch", title: "Projects", chevron: true) }
-            Menu {
-                Button("Automations", systemImage: "bolt.badge.clock") { router.showAutomations = true }
-                Button("Folder backups", systemImage: "archivebox") { router.showKeeps = true }
-            } label: { RowLabel(icon: "bolt.badge.clock", title: "Automations and backups", chevron: true) }
+            Button { router.showAutomations = true } label: { RowLabel(icon: "bolt.badge.clock", title: "By itself", value: "Plans, backups, rules", chevron: true) }
             NavigationLink(value: LaptopPage.controls) { RowLabel(icon: "switch.2", title: "Controls", value: "Volume, lock, power", chevron: true) }
         }
     }

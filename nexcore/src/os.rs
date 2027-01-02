@@ -238,6 +238,9 @@ mod imp {
         None
     }
     pub fn keep_screen_on() {}
+    pub fn end_screen_saver() -> bool {
+        false
+    }
     pub fn press(_key: u8, _times: u32) {}
     pub fn beep(_tone: u32, _ms: u32) {}
     pub fn clipboard() -> Option<String> {
@@ -295,7 +298,8 @@ mod imp {
     use windows_sys::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, mouse_event};
     use windows_sys::Win32::UI::Shell::*;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, PostMessageW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, PostMessageW, SystemParametersInfoW, SPI_GETSCREENSAVERRUNNING};
+    use windows_sys::Win32::System::StationsAndDesktops::*;
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
@@ -714,7 +718,63 @@ mod imp {
     /// Starts Windows' own count to "screen off" again, nothing more: when
     /// nobody calls this any longer, it goes off as always.
     pub fn keep_screen_on() {
+        static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
         unsafe { SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
+        // That count is not the screen saver's: it only waits for somebody at
+        // the mouse. A move by nothing counts, and the pointer stays.
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_none_or(|t| t.elapsed().as_secs() >= 25) {
+            *last = Some(std::time::Instant::now());
+            unsafe { mouse_event(1, 0, 0, 0, 0) };
+        }
+    }
+    /// The screen saver has a desktop of its own, where the mouse of this one
+    /// does nothing. So: go there, move the mouse, and ask its window to
+    /// close; if it stays, end its program. True when it is gone.
+    pub fn end_screen_saver() -> bool {
+        unsafe extern "system" fn close(window: HWND, _: LPARAM) -> i32 {
+            PostMessageW(window, 0x0010, 0, 0); // WM_CLOSE
+            1
+        }
+        let running = || {
+            let mut on = 0i32;
+            unsafe { SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, (&mut on as *mut i32).cast(), 0) };
+            on != 0
+        };
+        let gone = |seconds: f64| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds);
+            while running() && std::time::Instant::now() < end {
+                sleep(0.05);
+            }
+            !running()
+        };
+        // A fresh thread: only one without windows may change its desktop.
+        let _ = std::thread::spawn(|| unsafe {
+            let name: Vec<u16> = "Screen-saver".encode_utf16().chain([0]).collect();
+            let desk = OpenDesktopW(name.as_ptr(), 0, 0, 0x0200_0000); // MAXIMUM_ALLOWED
+            if desk.is_null() {
+                return;
+            }
+            if SetThreadDesktop(desk) != 0 {
+                for (x, y) in [(40, 40), (-40, -40), (25, 0), (-25, 0)] {
+                    mouse_event(1, x, y, 0, 0);
+                    sleep(0.03);
+                }
+                keybd_event(0x10, 0, 0, 0); // Shift: types nothing
+                keybd_event(0x10, 0, 2, 0);
+            }
+            EnumDesktopWindows(desk, Some(close), 0);
+            // Not closed: this thread still lives on it, and ends now.
+        }).join();
+        if gone(1.5) {
+            return true;
+        }
+        for (_, pids) in processes().by_name.iter().filter(|(n, _)| n.ends_with(".scr")) {
+            for pid in pids {
+                end_one(*pid);
+            }
+        }
+        gone(2.0)
     }
     pub fn beep(tone: u32, ms: u32) {
         unsafe { windows_sys::Win32::System::Diagnostics::Debug::Beep(tone, ms) };

@@ -33,12 +33,13 @@ struct ChatListView: View {
     /// Pinned ones first, then by day; a search has one group.
     private var groups: [(name: String, chats: [Conversation])] {
         let all = shown
-        guard needle.isEmpty else { return all.isEmpty ? [] : [(all.count == 1 ? "1 chat" : "\(all.count) chats", all)] }
+        guard needle.isEmpty else { return all.isEmpty ? [] : [(name: all.count == 1 ? "1 chat" : "\(all.count) chats", chats: all)] }
         let pinned = all.filter(\.pinned)
-        var out = pinned.isEmpty ? [] : [(name: "Pinned", chats: pinned)]
+        var out: [(name: String, chats: [Conversation])] = []
+        if !pinned.isEmpty { out.append((name: "Pinned", chats: pinned)) }
         for item in all where !item.pinned {
             let name = ChatText.group(item.updatedAt)
-            if out.last?.name == name { out[out.count - 1].chats.append(item) } else { out.append((name, [item])) }
+            if out.last?.name == name { out[out.count - 1].chats.append(item) } else { out.append((name: name, chats: [item])) }
         }
         return out
     }
@@ -404,53 +405,7 @@ struct ChatScreen: View {
             // One sheet can't open while the other still closes.
             next?()
             next = nil
-        }) { which in
-            switch which {
-            case .options:
-                ChatOptionsView(conversation: conversation) { wish in
-                    next = {
-                        switch wish {
-                        case .files: sheet = .files
-                        case .instructions: sheet = .instructions
-                        case .context: sheet = .context
-                        case .find:
-                            match = 0
-                            query = ""
-                        case .model: router.tab = .model
-                        }
-                    }
-                }
-                .modifier(SheetLook())
-            case .add:
-                ChatAddView(prompts: chat.prompts.count) { wish in
-                    next = {
-                        switch wish {
-                        case .camera: takingPhoto = true
-                        case .photos: pickingPhotos = true
-                        case .files: picking = true
-                        case .laptop: sheet = .laptop
-                        case .prompts: sheet = .prompts
-                        case .clipboard: if let image = UIPasteboard.general.image { attach(image) }
-                        case .screen: attachScreen()
-                        }
-                    }
-                }
-                .modifier(SheetLook())
-            case .laptop:
-                LaptopFilePicker { attach($0) }.modifier(SheetLook())
-            case .files:
-                ChatFilesView(chatID: id, title: conversation?.title ?? "Chat").modifier(SheetLook())
-            case .instructions:
-                InstructionsView(text: conversation?.systemPrompt ?? "") {
-                    chat.setInstructions($0, for: id)
-                }
-                .modifier(SheetLook())
-            case .context:
-                ContextView(chatID: id, draft: draft).modifier(SheetLook())
-            case .prompts:
-                PromptsView { draft = draft.isEmpty ? $0 : draft + "\n" + $0 }.modifier(SheetLook())
-            }
-        }
+        }) { page($0) }
         .onAppear { if draft.isEmpty { draft = chat.drafts[id] ?? "" } }
         .onDisappear {
             speaker.stop()
@@ -463,6 +418,54 @@ struct ChatScreen: View {
             guard let text else { return }
             draft = text
             preparedDraft = nil
+        }
+    }
+
+    @ViewBuilder
+    private func page(_ which: ChatSheet) -> some View {
+        switch which {
+        case .options:
+            ChatOptionsView(conversation: conversation) { wish in next = { open(wish) } }
+            .modifier(SheetLook())
+        case .add:
+            ChatAddView(prompts: chat.prompts.count) { wish in next = { open(wish) } }
+            .modifier(SheetLook())
+        case .laptop:
+            LaptopFilePicker { attach($0) }.modifier(SheetLook())
+        case .files:
+            ChatFilesView(chatID: id, title: conversation?.title ?? "Chat").modifier(SheetLook())
+        case .instructions:
+            InstructionsView(text: conversation?.systemPrompt ?? "") {
+                chat.setInstructions($0, for: id)
+            }
+            .modifier(SheetLook())
+        case .context:
+            ContextView(chatID: id, draft: draft).modifier(SheetLook())
+        case .prompts:
+            PromptsView { draft = draft.isEmpty ? $0 : draft + "\n" + $0 }.modifier(SheetLook())
+        }
+    }
+
+    private func open(_ wish: ChatOptionsView.Wish) {
+        switch wish {
+        case .files: sheet = .files
+        case .instructions: sheet = .instructions
+        case .context: sheet = .context
+        case .find:
+            match = 0
+            query = ""
+        case .model: router.tab = .model
+        }
+    }
+    private func open(_ wish: ChatAddView.Wish) {
+        switch wish {
+        case .camera: takingPhoto = true
+        case .photos: pickingPhotos = true
+        case .files: picking = true
+        case .laptop: sheet = .laptop
+        case .prompts: sheet = .prompts
+        case .clipboard: if let image = UIPasteboard.general.image { attach(image) }
+        case .screen: attachScreen()
         }
     }
 
