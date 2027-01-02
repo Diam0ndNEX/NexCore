@@ -52,30 +52,34 @@ struct ChatListView: View {
         return service.state == "ready" || service.state == nil ? "\(name) is ready" : "\(name) is starting"
     }
 
+    private var chatList: some View {
+        List(selection: $selected) {
+            if needle.isEmpty {
+                Text(modelLine).font(.subheadline).foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 4, trailing: 20))
+            }
+            ForEach(groups, id: \.name) { group in
+                Section {
+                    ForEach(group.chats) { item in
+                        row(item).tag(item.id)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                            .listRowSeparatorTint(Theme.cardStroke)
+                            .listRowBackground(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(selected == item.id ? Theme.raised : Color.clear).padding(.horizontal, 8))
+                    }
+                } header: { Text(group.name).font(NexFont.heading).foregroundStyle(Color.primary).textCase(nil) }
+            }
+        }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 30)
+        .scrollContentBackground(.hidden)
+        .nexCanvas()
+    }
+
     var body: some View {
         NavigationSplitView {
-            List(selection: $selected) {
-                if needle.isEmpty {
-                    Text(modelLine).font(.subheadline).foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 4, trailing: 20))
-                }
-                ForEach(groups, id: \.name) { group in
-                    Section {
-                        ForEach(group.chats) { item in
-                            row(item).tag(item.id)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                                .listRowSeparatorTint(Theme.cardStroke)
-                                .listRowBackground(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(selected == item.id ? Theme.raised : Color.clear).padding(.horizontal, 8))
-                        }
-                    } header: { Text(group.name).font(NexFont.heading).foregroundStyle(Color.primary).textCase(nil) }
-                }
-            }
-            .listStyle(.plain)
-            .environment(\.defaultMinListRowHeight, 30)
-            .scrollContentBackground(.hidden)
-            .nexCanvas()
+            chatList
             .overlay {
                 if shown.isEmpty {
                     EmptyStateView(
@@ -145,6 +149,12 @@ struct ChatListView: View {
             }
     }
 
+    private func excerpt(_ item: Conversation) -> AttributedString {
+        guard !needle.isEmpty else { return AttributedString(ChatText.excerpt(item.lastMessage?.content ?? "")) }
+        let hit = item.messages.last { $0.content.localizedCaseInsensitiveContains(needle) } ?? item.lastMessage
+        return ChatText.marked(ChatText.excerpt(hit?.content ?? "", around: needle), needle)
+    }
+
     private func row(_ item: Conversation) -> some View {
         HStack(spacing: Spacing.sm) {
             VStack(alignment: .leading, spacing: 3) {
@@ -157,8 +167,7 @@ struct ChatListView: View {
                     }
                     Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
                 }
-                Text(needle.isEmpty ? AttributedString(ChatText.excerpt(item.lastMessage?.content ?? ""))
-                     : ChatText.marked(ChatText.excerpt((item.messages.last { $0.content.localizedCaseInsensitiveContains(needle) } ?? item.lastMessage)?.content ?? "", around: needle), needle))
+                Text(excerpt(item))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -283,7 +292,7 @@ struct ChatScreen: View {
             && chat.activeID == nil && connection.linkState.isConnected && uploading.isEmpty
     }
 
-    var body: some View {
+    private var messagesView: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -369,23 +378,32 @@ struct ChatScreen: View {
                 prepared += 1
             }
         }
+    }
+
+    private var titled: some View {
+        messagesView
         .safeAreaInset(edge: .bottom) { composer }
         .nexCanvas()
         .environment(\.askAbout) { quote($0) }
         .navigationTitle(conversation?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 1) {
-                    Text(conversation?.title ?? "Chat").font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-                .accessibilityElement(children: .combine)
-            }
+            ToolbarItem(placement: .principal) { heading }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { sheet = .options } label: { Label("How it answers", systemImage: "slider.horizontal.3") }
             }
         }
+    }
+    private var heading: some View {
+        VStack(spacing: 1) {
+            Text(conversation?.title ?? "Chat").font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var withPickers: some View {
+        titled
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item],
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { attach(urls) }
@@ -400,6 +418,10 @@ struct ChatScreen: View {
             return true
         }
         .files(opener)
+    }
+
+    var body: some View {
+        withPickers
         .sheet(item: $selecting) { SelectTextView(text: $0.text).modifier(SheetLook()) }
         .sheet(item: $sheet, onDismiss: {
             // One sheet can't open while the other still closes.
@@ -431,7 +453,7 @@ struct ChatScreen: View {
             ChatAddView(prompts: chat.prompts.count) { wish in next = { open(wish) } }
             .modifier(SheetLook())
         case .laptop:
-            LaptopFilePicker { attach($0) }.modifier(SheetLook())
+            LaptopFilePicker { attachFromLaptop($0) }.modifier(SheetLook())
         case .files:
             ChatFilesView(chatID: id, title: conversation?.title ?? "Chat").modifier(SheetLook())
         case .instructions:
@@ -713,7 +735,7 @@ struct ChatScreen: View {
     }
 
     /// A file of the laptop: it goes through this device into the chat.
-    private func attach(_ item: DiskItem) {
+    private func attachFromLaptop(_ item: DiskItem) {
         Task {
             await upload(item.name) {
                 let local = try await connection.call(live: true) { try await $0.diskDownload(item.path) }
