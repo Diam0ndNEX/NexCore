@@ -16,12 +16,21 @@
       "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
       "tintColor": "#3B82F6",
       "category": "utilities",
-      "version": "6.1.0",
-      "versionDate": "2027-01-02T15:25:47Z",
-      "versionDescription": "- Without a connection everything stays readable: each page shows what the laptop told\n  last, and how old that is. File contents and the clipboard are never kept.\n- The screen viewer turns the laptop's screen on when you open it and keeps it on while\n  you watch. New buttons turn it on and off. If Windows locked itself or asks for\n  permission, it now says which of the two, and how to stop the locking.\n- New: send files to the laptop from the share menu of any app that shares files. Choose\n  NexCore, then the folder. Several at once work too, and one can be opened there.\n- New: send files…",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-226/NexAIHub.ipa",
-      "size": 6456546,
+      "version": "6.2.0",
+      "versionDate": "2027-01-02T15:56:31Z",
+      "versionDescription": "- The chats in the new look: sorted by day, with what the search found in bold, and the\n  model and how much it thinks under the title. One page holds how it answers.\n- The plus now also takes a file straight from the laptop, and a picture of the laptop's\n  screen: \"What is this, and what should I do?\"\n- New: speak instead of typing, with the microphone at the message field.\n- New: go on from any answer in a new chat, and \"Try again\" with the model's log when an\n  answer went wrong.\n- When the model wants to run a script, you see it at once, before you allow it.\n- \"By itself\" shows in one…",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-228/NexAIHub.ipa",
+      "size": 6599676,
       "versions": [
+        {
+          "version": "6.2.0",
+          "buildVersion": "228",
+          "date": "2027-01-02T15:56:31Z",
+          "localizedDescription": "- The chats in the new look: sorted by day, with what the search found in bold, and the\n  model and how much it thinks under the title. One page holds how it answers.\n- The plus now also takes a file straight from the laptop, and a picture of the laptop's\n  screen: \"What is this, and what should I do?\"\n- New: speak instead of typing, with the microphone at the message field.\n- New: go on from any answer in a new chat, and \"Try again\" with the model's log when an\n  answer went wrong.\n- When the model wants to run a script, you see it at once, before you allow it.\n- \"By itself\" shows in one…",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-228/NexAIHub.ipa",
+          "size": 6599676,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "6.1.0",
           "buildVersion": "226",
@@ -146,15 +155,6 @@
           "localizedDescription": "- The model sees pictures: from Photos, the camera, the clipboard or Files.\n  Also with \"Make files\" off, and in the same chat on the iPad. The chat shows\n  them; tap one to open it.\n- Pictures are made upright and at most 1600 pixels before they are sent. The\n  newest eight of a chat go to the model.\n- When the model server does not take pictures, the chat says what to do.",
           "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-174/NexAIHub.ipa",
           "size": 3753261,
-          "minOSVersion": "18.0"
-        },
-        {
-          "version": "4.6.0",
-          "buildVersion": "173",
-          "date": "2026-12-26T14:40:43Z",
-          "localizedDescription": "- The model sees pictures: from Photos, the camera, the clipboard or Files.\n  Also with \"Make files\" off, and in the same chat on the iPad. The chat shows\n  them; tap one to open it.\n- Pictures are made upright and at most 1600 pixels before they are sent. The\n  newest eight of a chat go to the model.\n- When the model server does not take pictures, the chat says what to do.",
-          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-173/NexAIHub.ipa",
-          "size": 3801901,
           "minOSVersion": "18.0"
         }
       ],
